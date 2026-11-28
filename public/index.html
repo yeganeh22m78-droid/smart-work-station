@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk Log</title>
+<style>
+  /* Idea: a clean white "lab report" page. Soft blues, orange, purple and green, like a modern analytics tool. */
+  :root {
+    --paper: #ffffff;   /* page colour = white */
+    --panel: #ffffff;   /* colour inside the boxes */
+    --ink: #1f2d3d;     /* main text and lines */
+    --soft: #6a7a8c;    /* quiet text */
+    --line: #d6e3f3;    /* thin light-blue borders */
+    --banner: #dcebfb;  /* the light-blue header strip */
+    --hot: #ee8a1c;     /* temperature number, fan ON (orange) */
+    --hot-text: #b85a07;/* darker orange for small text, so it is easy to read */
+    --cool: #2f7fc1;    /* humidity (blue) */
+    --violet: #6a5acd;  /* temperature line on the graph (purple) */
+    --ok: #2f8f4e;      /* "everything fine" green */
+    --bad: #d6455d;     /* problems (crimson) */
+    --band: rgba(238, 138, 28, 0.15); /* the fan dead band on the graph */
+    --t-red: #d93636;   /* thermometer + number when the fan is running */
+    --t-green: #2f8f4e; /* thermometer + number when everything is fine */
+    --t-blue: #2f7fc1;  /* thermometer + number when the room is cool */
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px; color: var(--ink); background: var(--paper);
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  .page { max-width: 1000px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; background: var(--banner); border-radius: 12px; padding: 16px 20px; } /* the light-blue banner at the top */
+  h1 { font-family: Georgia, "Times New Roman", serif; font-size: 34px; margin: 0; letter-spacing: 1px; }
+  .sub { color: var(--soft); font-size: 13px; margin-top: 4px; }
+  .stamp { /* the "rubber stamp" that shows the connection state */
+    border: 3px solid currentColor; border-radius: 6px; padding: 4px 12px; font-weight: bold; letter-spacing: 3px;
+    transform: rotate(-4deg); font-size: 16px; opacity: .9;
+  }
+  .stamp.ok { color: var(--ok); }
+  .stamp.bad { color: var(--bad); }
+
+  .layout { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 840px) { .layout { grid-template-columns: 320px minmax(0, 1fr); } } /* two columns on wide screens */
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(47, 127, 193, 0.10); padding: 16px; }
+  .box h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: var(--soft); margin: 0 0 12px; font-weight: normal; }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; min-width: 0; } /* min-width 0 lets the box shrink, so only the graph scrolls on a phone, not the whole page */
+
+  .now { display: flex; gap: 14px; }
+  .now[data-tone='red'] { --tone: var(--t-red); }
+  .now[data-tone='green'] { --tone: var(--t-green); }
+  .now[data-tone='blue'] { --tone: var(--t-blue); } /* JS sets data-tone, CSS turns it into a colour */
+  .big { font-size: 52px; font-weight: bold; line-height: 1; color: var(--tone, var(--t-green)); font-family: Georgia, serif; }
+  .big small { font-size: 22px; }
+  .hum { font-size: 20px; color: var(--cool); margin: 8px 0 14px; }
+  .fanrow { display: flex; align-items: center; gap: 10px; font-weight: bold; }
+  .fan { width: 54px; height: 54px; }
+  .fan circle.frame { fill: none; stroke: var(--soft); stroke-width: 4; }
+  .blades ellipse { fill: var(--soft); }
+  .fan.on .blades ellipse { fill: var(--hot); }
+  .blades { transform-box: fill-box; transform-origin: center; animation: spin .6s linear infinite; animation-play-state: paused; }
+  .fan.on .blades { animation-play-state: running; } /* the fan only spins while the relay is ON */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .blades { animation: none; } }
+  .mood { margin: 14px 0 0; font-size: 13px; line-height: 1.5; border-top: 1px dashed var(--soft); padding-top: 10px; }
+  .ago { color: var(--soft); font-size: 12px; margin-top: 6px; }
+
+  svg text { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .axis { font-size: 11px; fill: var(--soft); }
+  .tag { font-size: 11px; fill: var(--hot-text); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; } /* the stroke is a "halo" so the text stays readable on top of dots */
+  .scroll { overflow-x: auto; } /* on a phone the graph scrolls sideways instead of getting tiny */
+  .gridline { stroke: var(--soft); stroke-opacity: .25; stroke-width: 1; }
+  .band { fill: var(--band); }
+  .tline { fill: none; stroke: var(--violet); stroke-width: 2; stroke-linejoin: round; }
+  .hline { fill: none; stroke: var(--cool); stroke-width: 2; stroke-linejoin: round; }
+  .dot { fill: var(--panel); stroke: var(--violet); stroke-width: 2; }
+  .dot.on { fill: var(--hot); stroke: var(--hot); }
+  .probeline { stroke: var(--soft); stroke-dasharray: 3 3; }
+  .graph { width: 100%; min-width: 600px; height: auto; display: block; cursor: crosshair; }
+  .probe { font-size: 13px; margin: 8px 0 0; min-height: 20px; }
+
+  .merc { fill: var(--tone, var(--t-green)); } /* the liquid and the bulb use the same colour as the number */
+  .tube { fill: none; stroke: var(--soft); stroke-width: 3; }
+
+  ol, ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  li { padding: 5px 0; border-bottom: 1px dotted var(--soft); display: flex; gap: 10px; }
+  li:last-child { border-bottom: 0; }
+  li .t { color: var(--soft); min-width: 74px; }
+  li .on { color: var(--hot-text); font-weight: bold; }
+  li .off { color: var(--ok); font-weight: bold; }
+  .empty { color: var(--soft); font-size: 13px; }
+  footer { margin-top: 22px; font-size: 12px; color: var(--soft); text-align: center; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div>
+      <h1>Desk Log</h1>
+      <div class="sub">Smart Workstation Monitor / Pico W + DHT22 + relay fan</div>
+    </div>
+    <div class="stamp bad" id="stamp">...</div>
+  </header>
+
+  <div class="layout">
+
+    <!-- LEFT: what is happening right now -->
+    <div class="stack">
+      <div class="box">
+        <h2>Right now</h2>
+        <div class="now" id="nowWrap">
+          <svg width="112" height="240" viewBox="0 0 112 240" aria-label="thermometer"> <!-- the thermometer: scale 18 to 32 degrees -->
+            <rect class="tube" x="30" y="20" width="20" height="200" rx="10"/>
+            <circle class="merc" cx="40" cy="222" r="14"/>
+            <rect class="merc" id="merc" x="34" y="120" width="12" height="102"/>
+            <line class="gridline" x1="26" x2="56" y1="49" y2="49"/><text class="axis" x="60" y="52">30</text>
+            <line class="gridline" x1="26" x2="56" y1="106" y2="106" style="stroke-opacity:1;stroke:var(--hot)"/><text class="tag" x="60" y="104">26 ON</text>
+            <line class="gridline" x1="26" x2="56" y1="120" y2="120" style="stroke-opacity:1;stroke:var(--hot)"/><text class="tag" x="60" y="130">25 OFF</text>
+            <line class="gridline" x1="26" x2="56" y1="191" y2="191"/><text class="axis" x="60" y="194">20</text>
+          </svg>
+          <div>
+            <div class="big"><span id="tempBig">--</span><small> °C</small></div>
+            <div class="hum"><span id="humBig">--</span> % humidity</div>
+            <div class="fanrow">
+              <svg class="fan" id="fan" viewBox="0 0 100 100" aria-label="fan">
+                <circle class="frame" cx="50" cy="50" r="46"/>
+                <g class="blades">
+                  <ellipse cx="50" cy="28" rx="10" ry="20"/>
+                  <ellipse cx="50" cy="28" rx="10" ry="20" transform="rotate(90 50 50)"/>
+                  <ellipse cx="50" cy="28" rx="10" ry="20" transform="rotate(180 50 50)"/>
+                  <ellipse cx="50" cy="28" rx="10" ry="20" transform="rotate(270 50 50)"/>
+                </g>
+                <circle cx="50" cy="50" r="7" fill="var(--soft)"/>
+              </svg>
+              <span id="fanText">FAN --</span>
+            </div>
+          </div>
+        </div>
+        <p class="mood" id="mood">Waiting for the first reading from the Pico...</p>
+        <div class="ago" id="ago"></div>
+      </div>
+
+      <div class="box">
+        <h2>Fan switches</h2>
+        <ul id="events"><li class="empty">nothing yet</li></ul>
+      </div>
+    </div>
+
+    <!-- RIGHT: the history -->
+    <div class="stack">
+      <div class="box">
+        <h2>Temperature, last 50 readings</h2>
+        <div class="scroll">
+          <svg class="graph" id="graph" viewBox="0 0 720 260"></svg>
+          <h2 style="margin-top:14px">Humidity</h2>
+          <svg class="graph" id="humGraph" viewBox="0 0 720 80"></svg>
+        </div>
+        <p class="probe" id="probe"></p>
+      </div>
+
+      <div class="box">
+        <h2>Logbook (newest first)</h2>
+        <ol id="lines"><li class="empty">no readings yet</li></ol>
+      </div>
+    </div>
+
+  </div>
+
+  <footer>hover the graph to read a single value &middot; filled dot = the fan was ON &middot; number: blue = cool (below 20 °C), green = fine, red = fan running</footer>
+</div>
+
+<script>
+  const FAN_ON_TEMP = 26; // same rule as main.py: fan turns ON above 26 degrees
+  const FAN_OFF_TEMP = 25; // ...and turns OFF below 25 degrees (in between it keeps its state)
+  const COOL_BELOW = 20; // my own choice (not from main.py): below 20 degrees the room counts as cool
+  const MAX_POINTS = 50; // how many readings we keep
+  const STALE_SECONDS = 45; // the Pico sends every 15 s, so 45 s of silence is a problem
+  const W = 720, LEFT = 42, RIGHT = 14; // graph size and its left/right margins (shared by both graphs)
+
+  let readings = []; // all readings we know about, oldest first
+  let connected = false; // is the websocket open?
+  let hoverIndex = null; // which reading the mouse is pointing at (null = none)
+
+  const $ = (id) => document.getElementById(id); // short helper to find an element
+
+  function toDate(text) { return new Date(text.replace(' ', 'T') + 'Z'); } // database time is UTC text -> real Date
+  function clock(r) { return toDate(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } // "22:30:40"
+  function secondsSince(r) { return Math.max(0, Math.round((Date.now() - toDate(r.created_at).getTime()) / 1000)); } // age of a reading
+  function line(r) { return clock(r) + '  ' + r.temperature.toFixed(1) + ' °C  ' + r.humidity.toFixed(0) + ' %  fan ' + (r.fan_on ? 'ON' : 'OFF'); } // one readable text line
+
+  // ---------- the left side: thermometer, number, fan ----------
+  function drawNow() {
+    const r = readings[readings.length - 1]; // newest reading
+    if (!r) return; // nothing to show yet
+    $('tempBig').textContent = r.temperature.toFixed(1);
+    $('humBig').textContent = r.humidity.toFixed(0);
+
+    const t = Math.min(32, Math.max(18, r.temperature)); // keep inside the thermometer scale (18..32)
+    const y = 20 + (32 - t) * (200 / 14); // turn degrees into a height on the drawing
+    $('merc').setAttribute('y', y); // the red liquid starts at that height...
+    $('merc').setAttribute('height', 222 - y); // ...and goes down to the bulb
+
+    let tone = 'green'; // default: everything is fine
+    if (r.fan_on) tone = 'red'; // fan is running = hot room
+    else if (r.temperature < COOL_BELOW) tone = 'blue'; // cool room
+    $('nowWrap').setAttribute('data-tone', tone); // CSS colours the thermometer and the number from this
+
+    $('fan').setAttribute('class', 'fan' + (r.fan_on ? ' on' : '')); // "on" class = blades spin
+    $('fanText').textContent = r.fan_on ? 'FAN ON' : 'FAN OFF';
+
+    let mood; // a plain sentence about the situation
+    if (r.fan_on) mood = 'Hot room. The fan keeps running until it drops below ' + FAN_OFF_TEMP + ' °C.';
+    else if (r.temperature >= FAN_OFF_TEMP) mood = 'Getting warm. The fan starts above ' + FAN_ON_TEMP + ' °C.';
+    else mood = 'Room is fine. The fan is resting.';
+    $('mood').textContent = mood;
+  }
+
+  // ---------- the right side: two hand-made SVG graphs ----------
+  function xPos(i, n) { return n === 1 ? (LEFT + W - RIGHT) / 2 : LEFT + i * (W - LEFT - RIGHT) / (n - 1); } // reading number -> x on the drawing
+
+  function drawGraphs() {
+    const n = readings.length;
+    const g = $('graph'), h = $('humGraph');
+    if (n === 0) { g.innerHTML = '<text class="axis" x="360" y="130" text-anchor="middle">waiting for data...</text>'; h.innerHTML = ''; return; }
+
+    // --- temperature graph ---
+    const H = 260, TOP = 14, BOTTOM = 28;
+    const temps = readings.map((r) => r.temperature);
+    const lo = Math.floor(Math.min(...temps, FAN_OFF_TEMP) - 1); // lowest degree on the axis (always shows the 25 line)
+    const hi = Math.ceil(Math.max(...temps, FAN_ON_TEMP) + 1); // highest degree on the axis (always shows the 26 line)
+    const y = (t) => TOP + (hi - t) * (H - TOP - BOTTOM) / (hi - lo); // degrees -> y on the drawing
+    const step = (hi - lo) > 12 ? 2 : 1; // label every degree, or every 2nd if the range is big
+    let s = '';
+
+    for (let d = lo; d <= hi; d += step) { // horizontal grid lines with their numbers
+      s += '<line class="gridline" x1="' + LEFT + '" x2="' + (W - RIGHT) + '" y1="' + y(d) + '" y2="' + y(d) + '"/>';
+      s += '<text class="axis" x="' + (LEFT - 6) + '" y="' + (y(d) + 3) + '" text-anchor="end">' + d + '</text>';
+    }
+
+    s += '<rect class="band" x="' + LEFT + '" y="' + y(FAN_ON_TEMP) + '" width="' + (W - LEFT - RIGHT) + '" height="' + (y(FAN_OFF_TEMP) - y(FAN_ON_TEMP)) + '"/>'; // the shaded "dead band" between 25 and 26
+    const points = readings.map((r, i) => xPos(i, n) + ',' + y(r.temperature)).join(' '); // "x,y x,y x,y ..."
+    s += '<polyline class="tline" points="' + points + '"/>'; // the temperature line
+
+    readings.forEach((r, i) => { // one dot per reading, filled when the fan was ON
+      s += '<circle class="dot' + (r.fan_on ? ' on' : '') + '" cx="' + xPos(i, n) + '" cy="' + y(r.temperature) + '" r="' + (i === hoverIndex ? 7 : 4.5) + '"/>';
+    });
+
+    s += '<text class="tag" x="' + (LEFT + 6) + '" y="' + (y(FAN_ON_TEMP) - 5) + '">fan ON above ' + FAN_ON_TEMP + '</text>'; // the two band labels are drawn last, so the dots never hide them
+    s += '<text class="tag" x="' + (LEFT + 6) + '" y="' + (y(FAN_OFF_TEMP) + 14) + '">fan OFF below ' + FAN_OFF_TEMP + '</text>';
+
+    if (hoverIndex !== null) s += '<line class="probeline" x1="' + xPos(hoverIndex, n) + '" x2="' + xPos(hoverIndex, n) + '" y1="' + TOP + '" y2="' + (H - BOTTOM) + '"/>'; // vertical guide line under the mouse
+
+    [0, Math.floor((n - 1) / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i).forEach((i) => { // time labels: first, middle, last
+      const anchor = i === 0 && n > 1 ? 'start' : (i === n - 1 && n > 1 ? 'end' : 'middle');
+      s += '<text class="axis" x="' + xPos(i, n) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">' + clock(readings[i]) + '</text>';
+    });
+    g.innerHTML = s; // put the drawing into the page
+
+    // --- humidity strip (same x positions, so the two graphs line up) ---
+    const HH = 80;
+    const hums = readings.map((r) => r.humidity);
+    const hlo = Math.floor(Math.min(...hums) - 3), hhi = Math.ceil(Math.max(...hums) + 3); // add a little space above and below
+    const hy = (v) => 8 + (hhi - v) * (HH - 16) / (hhi - hlo);
+    let t = '<text class="axis" x="' + (LEFT - 6) + '" y="14" text-anchor="end">' + hhi + '</text><text class="axis" x="' + (LEFT - 6) + '" y="' + (HH - 6) + '" text-anchor="end">' + hlo + '</text>';
+    t += '<line class="gridline" x1="' + LEFT + '" x2="' + (W - RIGHT) + '" y1="' + (HH - 8) + '" y2="' + (HH - 8) + '"/>';
+    t += '<polyline class="hline" points="' + readings.map((r, i) => xPos(i, n) + ',' + hy(r.humidity)).join(' ') + '"/>';
+    if (hoverIndex !== null) t += '<line class="probeline" x1="' + xPos(hoverIndex, n) + '" x2="' + xPos(hoverIndex, n) + '" y1="0" y2="' + HH + '"/>';
+    h.innerHTML = t;
+
+    const shown = hoverIndex !== null ? readings[hoverIndex] : readings[n - 1]; // hovered reading, or the newest one
+    $('probe').textContent = (hoverIndex !== null ? 'reading: ' : 'latest: ') + line(shown);
+  }
+
+  function pointedReading(event, svg) { // which reading is the mouse closest to?
+    const box = svg.getBoundingClientRect(); // where the graph is on the screen
+    const x = (event.clientX - box.left) * W / box.width; // mouse position converted to drawing units
+    const n = readings.length;
+    if (n < 2) return n - 1;
+    return Math.min(n - 1, Math.max(0, Math.round((x - LEFT) * (n - 1) / (W - LEFT - RIGHT)))); // nearest reading number
+  }
+
+  ['graph', 'humGraph'].forEach((id) => { // the same mouse behaviour on both graphs
+    const svg = $(id);
+    svg.addEventListener('mousemove', (e) => { hoverIndex = pointedReading(e, svg); drawGraphs(); });
+    svg.addEventListener('mouseleave', () => { hoverIndex = null; drawGraphs(); });
+  });
+
+  // ---------- lists ----------
+  function drawLists() {
+    const lines = $('lines');
+    lines.innerHTML = ''; // clear
+    readings.slice(-8).reverse().forEach((r) => { // last 8 readings, newest first
+      const li = document.createElement('li');
+      li.textContent = line(r); // textContent is safe: it never runs code
+      lines.appendChild(li);
+    });
+    if (readings.length === 0) lines.innerHTML = '<li class="empty">no readings yet</li>';
+
+    const events = []; // find the moments when the fan changed state
+    for (let i = 1; i < readings.length; i++) {
+      if (readings[i].fan_on !== readings[i - 1].fan_on) events.push(readings[i]); // state is different from the reading before
+    }
+    const ul = $('events');
+    ul.innerHTML = '';
+    events.slice(-6).reverse().forEach((r) => { // last 6 switches, newest first
+      const li = document.createElement('li');
+      const when = document.createElement('span'); when.className = 't'; when.textContent = clock(r);
+      const what = document.createElement('span'); what.className = r.fan_on ? 'on' : 'off'; what.textContent = (r.fan_on ? 'ON ' : 'OFF') + ' at ' + r.temperature.toFixed(1) + ' °C';
+      li.appendChild(when); li.appendChild(what);
+      ul.appendChild(li);
+    });
+    if (events.length === 0) ul.innerHTML = '<li class="empty">no switches in these readings</li>';
+  }
+
+  // ---------- the stamp and the "x s ago" text ----------
+  function updateStamp() {
+    const last = readings[readings.length - 1];
+    const age = last ? secondsSince(last) : null; // null = no reading yet
+    let text = 'LIVE', cls = 'ok';
+    if (!connected) { text = 'OFFLINE'; cls = 'bad'; } // websocket is closed
+    else if (age !== null && age > STALE_SECONDS) { text = 'NO DATA'; cls = 'bad'; } // connected, but the Pico went quiet
+    $('stamp').textContent = text;
+    $('stamp').className = 'stamp ' + cls;
+    $('ago').textContent = age === null ? '' : 'last reading ' + age + ' s ago';
+  }
+
+  function redraw() { drawNow(); drawGraphs(); drawLists(); updateStamp(); } // update everything
+
+  // ---------- talking to the server ----------
+  async function loadHistory() { // GET the old readings
+    try {
+      const res = await fetch('/api/readings?limit=' + MAX_POINTS);
+      readings = await res.json();
+      redraw();
+    } catch (err) {
+      console.error('could not load history', err);
+    }
+  }
+
+  function connect() { // open the websocket for live readings
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'; // secure page = secure websocket
+    const ws = new WebSocket(proto + location.host);
+    ws.onopen = () => { connected = true; loadHistory(); }; // connected: also reload history, in case we missed some
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'reading') { // a brand new reading just arrived
+        readings.push(msg.reading);
+        if (readings.length > MAX_POINTS) readings.shift(); // drop the oldest one
+        redraw();
+      }
+    };
+    ws.onclose = () => { connected = false; updateStamp(); setTimeout(connect, 3000); }; // lost it: try again in 3 s
+  }
+
+  updateStamp(); // show something right away
+  loadHistory(); // old readings
+  connect(); // live readings
+  setInterval(updateStamp, 1000); // keep "x s ago" fresh
+</script>
+</body>
+</html>
