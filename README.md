@@ -8,6 +8,8 @@ A Raspberry Pi Pico W (MicroPython) on a Joy-iT RB-P-XPLR board that helps you w
 - **Onboard TFT** shows the mode, the countdown, temperature, humidity and fan state.
 - **Backend + live dashboard:** every reading is sent to an Express server, saved in SQLite and pushed live to the browser with a WebSocket.
 
+- ![Desk Log dashboard](docs/dashboard.png)
+
 ```
 Pico W --POST /api/readings--> server.js --save--> database.db
                                    |
